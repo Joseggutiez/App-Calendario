@@ -3,10 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no">
-<title>Nahir Schedule</title>
+<title>Coquette Desk 🎀</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!-- SDK de Firebase: permite guardar los datos en la nube para poder abrir
+     la app desde cualquier computadora y ver siempre la misma información -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.2/firebase-app-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.2/firebase-firestore-compat.js"></script>
 <style>
   /* ============================================================
      1. TOKENS DE DISEÑO — paleta pastel + estilo "glass" tipo Apple
@@ -70,6 +74,12 @@
   }
   .brand{ display:flex; align-items:center; gap:8px; font-family:var(--font-display); font-weight:600; font-size:20px; color:var(--magenta); margin-right:6px; white-space:nowrap; }
   .brand .bow{ font-size:20px; transform:translateY(-1px); }
+  .sync-badge{
+    font-size:11px; font-weight:600; color:var(--ink-soft);
+    background:var(--glass-bg-deep); border:1px solid var(--glass-border);
+    padding:5px 10px; border-radius:999px; white-space:nowrap; margin-right:auto;
+  }
+  .sync-badge.conectado{ color:#3E8E63; }
 
   .toolbar{ display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
   .tool-group{ display:flex; align-items:center; gap:6px; background:var(--glass-bg-deep); padding:6px 10px; border-radius:999px; border:1px solid var(--glass-border); box-shadow:0 2px 8px rgba(180,140,160,0.10); }
@@ -227,6 +237,7 @@
        ============================================================ -->
   <header class="topbar">
     <div class="brand"><span class="bow">🎀</span> Coquette Desk</div>
+    <span id="estadoSync" class="sync-badge">💾 Guardado en este navegador</span>
 
     <div class="toolbar">
       <div class="tool-group" id="cellColorGroup">
@@ -281,9 +292,143 @@ const estado = {
   columnas: GRID_COLS_INICIALES,
   celdaSeleccionada: null,     // {fila, col}
   rangoInicio: null,           // para selección con shift+click
+  celdas: {},                  // "fila-col" -> {texto, color}, es lo que se guarda
   postits: [],                 // {id, x, y, texto, color}
   contadorPostit: 0
 };
+
+/* ================================================================
+   MÓDULO 0: PERSISTENCIA — guarda todo en la nube (Firebase Firestore)
+   ================================================================
+   Así los datos no quedan atados a un solo navegador: cualquier PC que
+   abra este mismo archivo (con el mismo firebaseConfig) lee y escribe
+   en el mismo documento de la nube.
+
+   ⚠️ PASO OBLIGATORIO: reemplaza el objeto de abajo con el que te da
+   Firebase al registrar tu app web (Configuración del proyecto → Tus apps). */
+const firebaseConfig = {
+  apiKey: "AIzaSyDHCx2YUAyMk9G6mgbVEqvRGc3ZSF28C8Y",
+  authDomain: "organizacion-nahir.firebaseapp.com",
+  projectId: "organizacion-nahir",
+  storageBucket: "organizacion-nahir.firebasestorage.app",
+  messagingSenderId: "87324629720",
+  appId: "1:87324629720:web:7f741e586949d2700515ad"
+};
+
+const CLAVE_GUARDADO = 'coquette-desk-estado';
+let documentoNube = null; // referencia al documento de Firestore, si está configurado
+
+/* Intenta inicializar Firebase. Si el apiKey sigue siendo el de ejemplo,
+   simplemente no se activa la nube y se usa el respaldo local. */
+(function intentarConectarNube(){
+  if(firebaseConfig.apiKey === 'TU_API_KEY') return; // aún no configurado
+  try{
+    firebase.initializeApp(firebaseConfig);
+    documentoNube = firebase.firestore().collection('coquette-desk').doc('mi-escritorio');
+  }catch(e){
+    console.error('No se pudo conectar con Firebase, se usará guardado local', e);
+    documentoNube = null;
+  }
+})();
+
+function actualizarInsigniaSync(conectado){
+  const insignia = document.getElementById('estadoSync');
+  if(!insignia) return;
+  insignia.classList.toggle('conectado', conectado);
+  insignia.textContent = conectado
+    ? '☁️ Sincronizado — disponible en cualquier PC'
+    : '💾 Guardado solo en este navegador';
+}
+
+const almacen = {
+  async obtener(clave){
+    if(documentoNube){
+      try{
+        const snap = await documentoNube.get();
+        actualizarInsigniaSync(true);
+        return snap.exists ? (snap.data()[clave] || null) : null;
+      }catch(e){
+        console.error('No se pudo leer de Firestore, se usará guardado local', e);
+        actualizarInsigniaSync(false);
+      }
+    }
+    // Respaldo: memoria de artefactos de Claude, o localStorage del navegador
+    if(window.storage){
+      try{
+        const resultado = await window.storage.get(clave, false);
+        return resultado ? resultado.value : null;
+      }catch(e){ return null; }
+    }
+    return localStorage.getItem(clave);
+  },
+  async guardar(clave, valorTexto){
+    if(documentoNube){
+      try{
+        await documentoNube.set({ [clave]: valorTexto, actualizado: Date.now() }, {merge:true});
+        actualizarInsigniaSync(true);
+        return;
+      }catch(e){
+        console.error('No se pudo guardar en Firestore, se usará guardado local', e);
+        actualizarInsigniaSync(false);
+      }
+    }
+    if(window.storage){
+      try{ await window.storage.set(clave, valorTexto, false); }
+      catch(e){ console.error('No se pudo guardar en window.storage', e); }
+    } else {
+      try{ localStorage.setItem(clave, valorTexto); }
+      catch(e){ console.error('No se pudo guardar en localStorage', e); }
+    }
+  }
+};
+
+/* Junta todo el estado relevante en UN solo objeto para minimizar
+   llamadas de guardado (celdas, colores, tamaño de la hoja y post-its) */
+async function guardarTodo(){
+  const datos = {
+    filas: estado.filas,
+    columnas: estado.columnas,
+    celdas: estado.celdas,
+    postits: estado.postits
+  };
+  await almacen.guardar(CLAVE_GUARDADO, JSON.stringify(datos));
+}
+
+/* Evita guardar en cada tecla: espera una pequeña pausa de inactividad */
+let temporizadorGuardado = null;
+function guardarConDebounce(){
+  clearTimeout(temporizadorGuardado);
+  temporizadorGuardado = setTimeout(guardarTodo, 500);
+}
+
+async function cargarTodo(){
+  const guardado = await almacen.obtener(CLAVE_GUARDADO);
+  if(!guardado) return;
+  try{
+    const datos = JSON.parse(guardado);
+    estado.filas = datos.filas || GRID_ROWS_INICIALES;
+    estado.columnas = datos.columnas || GRID_COLS_INICIALES;
+    estado.celdas = datos.celdas || {};
+    estado.postitsGuardados = datos.postits || [];
+  }catch(e){
+    console.error('El guardado previo estaba corrupto, se ignora', e);
+  }
+}
+
+/* Registra (o borra) el valor de una celda dentro de estado.celdas,
+   que es la parte del estado que sí se guarda */
+function sincronizarCeldaEnEstado(fila, col){
+  const celda = obtenerCelda(fila, col);
+  if(!celda) return;
+  const clave = fila + '-' + col;
+  const texto = celda.textContent;
+  const color = celda.style.background || '';
+  if(!texto && !color){
+    delete estado.celdas[clave];
+  } else {
+    estado.celdas[clave] = {texto, color};
+  }
+}
 
 /* ================================================================
    MÓDULO 1: HOJA DE CÁLCULO
@@ -334,7 +479,20 @@ function construirGrid(){
       celda.contentEditable = 'true';
       celda.dataset.fila = r;
       celda.dataset.col = c;
+
+      // Si hay datos guardados para esta celda, los restaura
+      const guardadaEnEstado = estado.celdas[r + '-' + c];
+      if(guardadaEnEstado){
+        celda.textContent = guardadaEnEstado.texto || '';
+        if(guardadaEnEstado.color) celda.style.background = guardadaEnEstado.color;
+      }
+
       celda.addEventListener('mousedown', manejarMouseDownCelda);
+      // Cada vez que se escribe, se refleja en el estado y se agenda el guardado
+      celda.addEventListener('input', () => {
+        sincronizarCeldaEnEstado(r, c);
+        guardarConDebounce();
+      });
       td.appendChild(celda);
       tr.appendChild(td);
     }
@@ -404,22 +562,32 @@ function celdasSeleccionadasActualmente(){
 /* Aplica un color de fondo a la celda (o rango) seleccionado */
 function aplicarColorCelda(color){
   const celdas = celdasSeleccionadasActualmente();
-  celdas.forEach(c => c.style.background = color === '#FFFFFF' ? '' : color);
+  celdas.forEach(c => {
+    c.style.background = color === '#FFFFFF' ? '' : color;
+    sincronizarCeldaEnEstado(Number(c.dataset.fila), Number(c.dataset.col));
+  });
+  guardarConDebounce();
 }
 
 /* Limpia el contenido de la celda activa */
 function limpiarCeldaSeleccionada(){
   const celdas = celdasSeleccionadasActualmente();
-  celdas.forEach(c => c.textContent = '');
+  celdas.forEach(c => {
+    c.textContent = '';
+    sincronizarCeldaEnEstado(Number(c.dataset.fila), Number(c.dataset.col));
+  });
+  guardarConDebounce();
 }
 
 function agregarFila(){
   estado.filas += 1;
   construirGrid();
+  guardarConDebounce();
 }
 function agregarColumna(){
   estado.columnas += 1;
   construirGrid();
+  guardarConDebounce();
 }
 
 /* ================================================================
@@ -436,6 +604,7 @@ function crearPostit(x, y, color){
   };
   estado.postits.push(nota);
   renderizarPostit(nota);
+  guardarConDebounce();
 }
 
 function renderizarPostit(nota){
@@ -463,7 +632,7 @@ function renderizarPostit(nota){
 
   // --- Edición de texto ---
   const textarea = el.querySelector('.postit-text');
-  textarea.addEventListener('input', () => { nota.texto = textarea.value; });
+  textarea.addEventListener('input', () => { nota.texto = textarea.value; guardarConDebounce(); });
   // Evita que el drag se dispare al seleccionar texto dentro del textarea
   textarea.addEventListener('pointerdown', e => e.stopPropagation());
 
@@ -471,6 +640,7 @@ function renderizarPostit(nota){
   el.querySelector('.postit-close').addEventListener('click', () => {
     estado.postits = estado.postits.filter(p => p.id !== nota.id);
     el.remove();
+    guardarConDebounce();
   });
 
   // --- Cambiar color de la nota ---
@@ -480,6 +650,7 @@ function renderizarPostit(nota){
       el.classList.remove(...COLORES_POSTIT);
       el.classList.add(nuevoColor);
       nota.color = nuevoColor;
+      guardarConDebounce();
     });
   });
 
@@ -532,6 +703,7 @@ function habilitarArrastre(el, nota){
     el.classList.remove('dragging');
     // La posición queda guardada automáticamente en el objeto `nota`
     // (relativa a la hoja), así que al scrollear la nota se mueve con el Excel
+    guardarConDebounce();
   }
 
   asa.addEventListener('pointerdown', iniciar);
@@ -574,9 +746,22 @@ document.querySelectorAll('#cellColorGroup .swatch').forEach(sw => {
 });
 
 /* ================================================================
-   INICIO
+   INICIO — carga lo guardado antes de dibujar nada
    ================================================================ */
-construirGrid();
+(async function iniciar(){
+  await cargarTodo();
+  construirGrid();
+
+  // Vuelve a poner en pantalla los post-its que ya existían
+  if(estado.postitsGuardados && estado.postitsGuardados.length){
+    estado.postitsGuardados.forEach(nota => {
+      estado.postits.push(nota);
+      renderizarPostit(nota);
+      const numero = Number(String(nota.id).replace('postit-', '')) || 0;
+      if(numero > estado.contadorPostit) estado.contadorPostit = numero;
+    });
+  }
+})();
 </script>
 </body>
 </html>
