@@ -7,6 +7,10 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@400;600;700&family=Caveat:wght@400;600;700&family=Dancing+Script:wght@400;600;700&family=Pacifico&family=Quicksand:wght@400;500;600;700&display=swap" rel="stylesheet">
+<!-- Firebase SDK: sincronización en la nube -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.2/firebase-app-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/firebase/10.12.2/firebase-firestore-compat.js"></script>
+
 
 <style>
   :root{
@@ -65,7 +69,14 @@
   }
   .brand{ display:flex; align-items:center; gap:8px; font-family:var(--font-display); font-weight:600; font-size:20px; color:var(--magenta); margin-right:6px; white-space:nowrap; }
   .brand .bow{ font-size:22px; }
-  
+  .sync-badge{
+    font-size:11px; font-weight:600; color:var(--ink-soft);
+    background:var(--glass-bg-deep); border:1px solid var(--glass-border);
+    padding:5px 10px; border-radius:999px; white-space:nowrap;
+  }
+  .sync-badge.conectado{ color:#3E8E63; }
+  .sync-badge.error{ color:#B23A3A; }
+
   .toolbar{ display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-left:auto;}
   .tool-group{ display:flex; align-items:center; gap:6px; background:var(--glass-bg-deep); padding:5px 10px; border-radius:999px; border:1px solid var(--glass-border); box-shadow:0 2px 8px rgba(180,140,160,0.10); }
   .tool-label{ font-size:11px; color:var(--ink-soft); font-weight:600; letter-spacing:.02em; padding-left:4px; }
@@ -390,7 +401,8 @@
   <!-- BARRA SUPERIOR -->
   <header class="topbar">
     <div class="brand"><span class="bow">🎀</span> Coquette Desk</div>
-    
+    <span id="estadoSync" class="sync-badge">☁️ Conectando con Firebase…</span>
+
     <div class="toolbar">
       <div class="tool-group">
         <button class="btn ghost icon-btn" id="undoBtn" title="Deshacer (Ctrl+Z)">
@@ -622,12 +634,114 @@ document.addEventListener('keydown', e => {
   }
 });
 
-/* ==================== GUARDADO LOCAL ==================== */
-const CLAVE_GUARDADO = 'coquette-desk-estado-v3';
+/* ==================== PERSISTENCIA FIREBASE + RESPALDO LOCAL ==================== */
+/*
+  Se mantiene la misma configuración/documento que usa index1 para que
+  ambos archivos puedan leer y escribir el mismo estado en Firestore.
+*/
+const firebaseConfig = {
+  apiKey: "AIzaSyDHCx2YUAyMk9G6mgbVEqvRGc3ZSF28C8Y",
+  authDomain: "organizacion-nahir.firebaseapp.com",
+  projectId: "organizacion-nahir",
+  storageBucket: "organizacion-nahir.firebasestorage.app",
+  messagingSenderId: "87324629720",
+  appId: "1:87324629720:web:7f741e586949d2700515ad"
+};
+
+const CLAVE_GUARDADO = 'coquette-desk-estado';
+let documentoNube = null;
+
+function actualizarInsigniaSync(estadoConexion) {
+  const insignia = document.getElementById('estadoSync');
+  if(!insignia) return;
+
+  insignia.classList.remove('conectado', 'error');
+
+  if(estadoConexion === 'conectado'){
+    insignia.classList.add('conectado');
+    insignia.textContent = '☁️ Sincronizado con Firebase';
+  } else if(estadoConexion === 'error'){
+    insignia.classList.add('error');
+    insignia.textContent = '⚠️ Firebase no disponible · respaldo local';
+  } else {
+    insignia.textContent = '☁️ Conectando con Firebase…';
+  }
+}
+
+function intentarConectarNube(){
+  try {
+    if(!window.firebase || !firebaseConfig.apiKey || firebaseConfig.apiKey === 'TU_API_KEY'){
+      actualizarInsigniaSync('error');
+      return;
+    }
+
+    if(!firebase.apps.length){
+      firebase.initializeApp(firebaseConfig);
+    }
+
+    documentoNube = firebase.firestore()
+      .collection('coquette-desk')
+      .doc('mi-escritorio');
+
+  } catch(error) {
+    console.error('No se pudo inicializar Firebase:', error);
+    documentoNube = null;
+    actualizarInsigniaSync('error');
+  }
+}
+
+intentarConectarNube();
+
+const almacen = {
+  async obtener(clave){
+    if(documentoNube){
+      try{
+        const snap = await documentoNube.get();
+        actualizarInsigniaSync('conectado');
+        return snap.exists ? (snap.data()[clave] || null) : null;
+      }catch(error){
+        console.error('No se pudo leer de Firestore; se usará el respaldo local.', error);
+        actualizarInsigniaSync('error');
+      }
+    }
+
+    try{
+      return localStorage.getItem(clave);
+    }catch(error){
+      console.error('No se pudo leer localStorage:', error);
+      return null;
+    }
+  },
+
+  async guardar(clave, valorTexto){
+    if(documentoNube){
+      try{
+        await documentoNube.set(
+          { [clave]: valorTexto, actualizado: Date.now() },
+          { merge: true }
+        );
+        actualizarInsigniaSync('conectado');
+
+        // Mantener también una copia local por seguridad.
+        try{ localStorage.setItem(clave, valorTexto); }catch(_){}
+        return;
+      }catch(error){
+        console.error('No se pudo guardar en Firestore; se usará el respaldo local.', error);
+        actualizarInsigniaSync('error');
+      }
+    }
+
+    try{
+      localStorage.setItem(clave, valorTexto);
+    }catch(error){
+      console.error('No se pudo guardar en localStorage:', error);
+    }
+  }
+};
 
 async function guardarTodo(){
   registrarPasoHistorial();
-  flagOmitirHistorial = false; 
+
   const datos = {
     filas: estado.filas,
     columnas: estado.columnas,
@@ -638,36 +752,102 @@ async function guardarTodo(){
     gridLineColor: estado.gridLineColor,
     contadorPostit: estado.contadorPostit
   };
-  try { localStorage.setItem(CLAVE_GUARDADO, JSON.stringify(datos)); } catch(e){}
+
+  const serializado = JSON.stringify(datos);
+  await almacen.guardar(CLAVE_GUARDADO, serializado);
 }
 
 let temporizadorGuardado = null;
+
 function guardarConDebounce(){
   clearTimeout(temporizadorGuardado);
-  temporizadorGuardado = setTimeout(guardarTodo, 300);
+  temporizadorGuardado = setTimeout(() => {
+    guardarTodo().catch(error => console.error('Error guardando:', error));
+  }, 300);
 }
 
-function cargarTodo(){
-  const guardado = localStorage.getItem(CLAVE_GUARDADO);
-  if(!guardado) {
-    registrarPasoHistorial(); 
-    return;
+async function cargarTodo(){
+  const guardadoNube = await almacen.obtener(CLAVE_GUARDADO);
+  let guardado = guardadoNube;
+  let origenLocal = false;
+
+  // Si Firebase todavía no tiene datos, recuperamos los datos locales.
+  if(!guardado){
+    try{
+      const guardadoLocal = localStorage.getItem(CLAVE_GUARDADO);
+      if(guardadoLocal){
+        guardado = guardadoLocal;
+        origenLocal = true;
+      }
+    }catch(error){
+      console.error('No se pudo leer el respaldo local:', error);
+    }
   }
-  try {
-    const datos = JSON.parse(guardado);
-    estado.filas = datos.filas || GRID_ROWS_INICIALES;
-    estado.columnas = datos.columnas || GRID_COLS_INICIALES;
-    estado.celdas = datos.celdas || {};
-    estado.anchosCol = datos.anchosCol || {};
-    estado.altosFila = datos.altosFila || {};
-    estado.postits = datos.postits || [];
-    estado.contadorPostit = datos.contadorPostit || 0;
-    estado.gridLineColor = datos.gridLineColor || '#C8AFBE';
-    document.documentElement.style.setProperty('--grid-line-color', estado.gridLineColor + '55');
-    document.getElementById('gridLineColor').value = estado.gridLineColor;
-  } catch(e){}
-  
-  registrarPasoHistorial(); 
+
+  if(guardado){
+    try{
+      const datos = JSON.parse(guardado);
+
+      estado.filas = datos.filas || GRID_ROWS_INICIALES;
+      estado.columnas = datos.columnas || GRID_COLS_INICIALES;
+      estado.celdas = datos.celdas || {};
+      estado.anchosCol = datos.anchosCol || {};
+      estado.altosFila = datos.altosFila || {};
+      estado.postits = datos.postits || [];
+      estado.contadorPostit = datos.contadorPostit || 0;
+      estado.gridLineColor = datos.gridLineColor || '#C8AFBE';
+
+      // Migración suave de estructuras anteriores.
+      Object.entries(estado.celdas).forEach(([clave, c]) => {
+        if(!c || typeof c !== 'object') return;
+
+        if(c.html === undefined){
+          c.html = c.texto || '';
+        }
+
+        if(c.estilo === undefined){
+          c.estilo = c.color ? ('background: ' + c.color + ';') : '';
+        }
+      });
+
+      estado.postits.forEach(p => {
+        if(p && p.html === undefined){
+          p.html = p.texto || '';
+        }
+      });
+
+      document.documentElement.style.setProperty(
+        '--grid-line-color',
+        estado.gridLineColor + '55'
+      );
+
+      const gridLineInput = document.getElementById('gridLineColor');
+      if(gridLineInput) gridLineInput.value = estado.gridLineColor;
+
+      // Si acabamos de recuperar información local, la migramos a Firebase.
+      if(origenLocal && documentoNube){
+        const datosMigrados = {
+          filas: estado.filas,
+          columnas: estado.columnas,
+          celdas: estado.celdas,
+          anchosCol: estado.anchosCol,
+          altosFila: estado.altosFila,
+          postits: estado.postits,
+          gridLineColor: estado.gridLineColor,
+          contadorPostit: estado.contadorPostit
+        };
+
+        await almacen.guardar(CLAVE_GUARDADO, JSON.stringify(datosMigrados));
+      }
+
+    }catch(error){
+      console.error('El guardado previo estaba corrupto; se usará el estado inicial.', error);
+    }
+  }
+
+  // Registrar el estado inicial para Undo/Redo después de cargar los datos.
+  flagOmitirHistorial = false;
+  registrarPasoHistorial();
 }
 
 /* ==================== FUNCIONES AUXILIARES DE CELDAS ==================== */
@@ -1769,8 +1949,29 @@ document.querySelectorAll('#cellColorGroup .swatch').forEach(sw => {
   sw.addEventListener('click', () => aplicarColorCelda(sw.dataset.color));
 });
 
-(function iniciar(){
-  cargarTodo();
+(async function iniciar(){
+  try{
+    actualizarInsigniaSync(documentoNube ? 'conectando' : 'error');
+
+    await cargarTodo();
+
+    // FIX: index2 antes cargaba los datos pero no construía el grid al abrir.
+    // Por eso las celdas aparecían solo después de hacer alguna interacción.
+    construirGrid();
+
+    const layer = document.getElementById('postitLayer');
+    if(layer){
+      layer.innerHTML = '';
+      estado.postits.forEach(nota => renderizarPostit(nota, true));
+    }
+
+  }catch(error){
+    console.error('Error durante la inicialización:', error);
+
+    // Aunque Firebase falle, la aplicación debe abrir con el grid visible.
+    construirGrid();
+    actualizarInsigniaSync('error');
+  }
 })();
 </script>
 </body>
