@@ -376,6 +376,69 @@
   }
   .formula-toast.show{ transform:translateY(0); opacity:1; }
 
+  /* BARRA DE PESTAÑAS DE HOJAS (ESTILO EXCEL) */
+  .sheet-tabs-bar{
+    display:flex; align-items:center; gap:8px;
+    padding:8px 16px;
+    background:var(--glass-bg-deep);
+    backdrop-filter:blur(20px) saturate(160%);
+    -webkit-backdrop-filter:blur(20px) saturate(160%);
+    border-top:1px solid var(--glass-border);
+    box-shadow:0 -4px 16px rgba(180,140,160,0.08);
+    z-index:48; position:relative; flex-shrink:0;
+  }
+  .sheet-tabs-list{
+    display:flex; align-items:center; gap:6px; flex:1;
+    overflow-x:auto; overflow-y:hidden; scrollbar-width:thin;
+    -webkit-overflow-scrolling:touch;
+  }
+  .sheet-tabs-list::-webkit-scrollbar{ height:5px; }
+  .sheet-tabs-list::-webkit-scrollbar-thumb{ background:var(--rose-deep); border-radius:10px; }
+
+  .sheet-tab{
+    display:flex; align-items:center; gap:8px;
+    padding:7px 8px 7px 14px;
+    border-radius:999px;
+    background:var(--glass-bg);
+    border:1px solid var(--glass-border);
+    font-family:var(--font-display); font-weight:500; font-size:12.5px; color:var(--ink-soft);
+    cursor:pointer; white-space:nowrap; flex-shrink:0;
+    max-width:180px;
+    transition:background .12s ease, color .12s ease, box-shadow .12s ease, transform .12s ease;
+  }
+  .sheet-tab:hover{ background:#fff; transform:translateY(-1px); }
+  .sheet-tab.activa{
+    background:linear-gradient(135deg, var(--rose-deep), var(--magenta));
+    color:#fff; box-shadow:var(--shadow-soft); border-color:transparent;
+  }
+  .sheet-tab-nombre{
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap; outline:none;
+    max-width:120px;
+  }
+  .sheet-tab-nombre[contenteditable="true"]{
+    background:rgba(255,255,255,0.4); border-radius:6px; padding:0 4px;
+    -webkit-user-select:text; user-select:text; cursor:text; white-space:nowrap; overflow:visible;
+  }
+  .sheet-tab-close{
+    display:flex; align-items:center; justify-content:center; flex-shrink:0;
+    width:17px; height:17px; border-radius:50%; border:none;
+    background:rgba(217,121,159,0.14); color:var(--ink-soft);
+    font-size:10px; line-height:1; cursor:pointer;
+    transition:background .12s ease, color .12s ease, transform .12s ease;
+  }
+  .sheet-tab.activa .sheet-tab-close{ background:rgba(255,255,255,0.3); color:#fff; }
+  .sheet-tab-close:hover{ background:rgba(220,90,90,0.28) !important; color:#fff !important; transform:scale(1.12); }
+
+  .sheet-tab-add{
+    display:flex; align-items:center; justify-content:center; flex-shrink:0;
+    width:30px; height:30px; border-radius:50%;
+    background:var(--glass-bg-deep); border:1px solid var(--glass-border);
+    color:var(--magenta); font-size:14px; cursor:pointer;
+    box-shadow:0 2px 8px rgba(180,140,160,0.12);
+    transition:transform .15s ease, background .12s ease;
+  }
+  .sheet-tab-add:hover{ transform:scale(1.12) rotate(90deg); background:#fff; }
+
   @media (max-width: 768px){
     .topbar{ padding:10px 14px; flex-wrap:wrap; gap:8px; }
     .brand{ font-size:17px; }
@@ -391,6 +454,10 @@
     .workspace{ padding:10px; padding-bottom:90px; }
     .formatbar{ padding:8px 10px; overflow-x:auto; flex-wrap:nowrap; -webkit-overflow-scrolling:touch; }
     .formatbar .tool-group{ flex:0 0 auto; }
+    .toolbar{ bottom:58px; }
+    .sheet-tabs-bar{ padding:7px 12px; }
+    .sheet-tab{ max-width:130px; padding:6px 6px 6px 12px; }
+    .sheet-tab-nombre{ max-width:80px; }
   }
 </style>
 </head>
@@ -529,6 +596,12 @@
     </div>
   </main>
 
+  <!-- BARRA DE PESTAÑAS DE HOJAS -->
+  <footer class="sheet-tabs-bar" id="sheetTabsBar">
+    <div class="sheet-tabs-list" id="sheetTabsList"></div>
+    <button class="sheet-tab-add" id="addSheetBtn" type="button" title="Agregar hoja nueva">➕</button>
+  </footer>
+
   <div class="context-menu" id="contextMenu"></div>
   <div class="formula-toast" id="formulaToast">✨ <span id="formulaToastText">Resultado: 0</span></div>
 
@@ -622,6 +695,204 @@ function accionRehacer() {
 
 document.getElementById('undoBtn').addEventListener('click', accionDeshacer);
 document.getElementById('redoBtn').addEventListener('click', accionRehacer);
+
+/* ==================== SISTEMA DE HOJAS (PESTAÑAS ESTILO EXCEL) ==================== */
+let libro = {
+  hojas: [{ id: 'hoja-1', nombre: 'Hoja 1' }],
+  activaId: 'hoja-1'
+};
+let datosHojas = {}; // id de hoja -> snapshot de datos de esa hoja
+
+function snapshotEstadoActual(){
+  return {
+    filas: estado.filas,
+    columnas: estado.columnas,
+    celdas: estado.celdas,
+    anchosCol: estado.anchosCol,
+    altosFila: estado.altosFila,
+    postits: estado.postits,
+    gridLineColor: estado.gridLineColor,
+    contadorPostit: estado.contadorPostit
+  };
+}
+
+function aplicarSnapshotAEstado(snap){
+  snap = snap || {};
+  estado.filas = snap.filas || GRID_ROWS_INICIALES;
+  estado.columnas = snap.columnas || GRID_COLS_INICIALES;
+  estado.celdas = snap.celdas || {};
+  estado.anchosCol = snap.anchosCol || {};
+  estado.altosFila = snap.altosFila || {};
+  estado.postits = snap.postits || [];
+  estado.gridLineColor = snap.gridLineColor || '#C8AFBE';
+  estado.contadorPostit = snap.contadorPostit || 0;
+  estado.rangoInicio = null;
+  estado.celdaSeleccionada = null;
+  estado.ultimoEditable = null;
+  estado.ultimoRango = null;
+}
+
+function refrescarVistaTrasCambioDeHoja(){
+  document.documentElement.style.setProperty('--grid-line-color', estado.gridLineColor + '55');
+  const gridLineInput = document.getElementById('gridLineColor');
+  if(gridLineInput) gridLineInput.value = estado.gridLineColor;
+
+  construirGrid();
+
+  const capa = document.getElementById('postitLayer');
+  if(capa){
+    capa.innerHTML = '';
+    estado.postits.forEach(nota => renderizarPostit(nota, true));
+  }
+
+  // El historial de deshacer/rehacer es independiente por hoja.
+  historialData.past = [];
+  historialData.future = [];
+  flagOmitirHistorial = false;
+  registrarPasoHistorial();
+}
+
+function idNuevaHoja(){
+  let n = libro.hojas.length + 1;
+  while(libro.hojas.some(h => h.id === 'hoja-' + n)) n++;
+  return 'hoja-' + n;
+}
+
+function crearHoja(){
+  // Guarda la hoja actual antes de crear y cambiar a la nueva.
+  datosHojas[libro.activaId] = snapshotEstadoActual();
+
+  const id = idNuevaHoja();
+  const nombre = 'Hoja ' + (libro.hojas.length + 1);
+  libro.hojas.push({ id, nombre });
+  datosHojas[id] = {
+    filas: GRID_ROWS_INICIALES,
+    columnas: GRID_COLS_INICIALES,
+    celdas: {},
+    anchosCol: {},
+    altosFila: {},
+    postits: [],
+    gridLineColor: estado.gridLineColor,
+    contadorPostit: 0
+  };
+
+  libro.activaId = id;
+  aplicarSnapshotAEstado(datosHojas[id]);
+  refrescarVistaTrasCambioDeHoja();
+  renderizarPestanas();
+  guardarConDebounce();
+}
+
+function cambiarHoja(id){
+  if(id === libro.activaId) return;
+  if(!libro.hojas.some(h => h.id === id)) return;
+
+  // Guardar la hoja actual antes de cambiar.
+  datosHojas[libro.activaId] = snapshotEstadoActual();
+
+  libro.activaId = id;
+  aplicarSnapshotAEstado(datosHojas[id]);
+  refrescarVistaTrasCambioDeHoja();
+  renderizarPestanas();
+  guardarConDebounce();
+}
+
+function cerrarHoja(id){
+  if(libro.hojas.length <= 1){
+    mostrarToastFormula('🎀 Debe quedar al menos una hoja');
+    return;
+  }
+
+  const idx = libro.hojas.findIndex(h => h.id === id);
+  if(idx === -1) return;
+
+  const eraActiva = (id === libro.activaId);
+  libro.hojas.splice(idx, 1);
+  delete datosHojas[id];
+
+  if(eraActiva){
+    const nuevoIdx = Math.max(0, idx - 1);
+    const nuevaId = libro.hojas[nuevoIdx].id;
+    libro.activaId = nuevaId;
+    aplicarSnapshotAEstado(datosHojas[nuevaId]);
+    refrescarVistaTrasCambioDeHoja();
+  }
+
+  renderizarPestanas();
+  guardarConDebounce();
+}
+
+function renombrarHoja(id, nuevoNombre){
+  const hoja = libro.hojas.find(h => h.id === id);
+  const limpio = (nuevoNombre || '').trim().slice(0, 30);
+  if(hoja && limpio){
+    hoja.nombre = limpio;
+  }
+  renderizarPestanas();
+  guardarConDebounce();
+}
+
+function renderizarPestanas(){
+  const lista = document.getElementById('sheetTabsList');
+  if(!lista) return;
+  lista.innerHTML = '';
+
+  libro.hojas.forEach(hoja => {
+    const tab = document.createElement('div');
+    tab.className = 'sheet-tab' + (hoja.id === libro.activaId ? ' activa' : '');
+    tab.dataset.id = hoja.id;
+
+    const nombreSpan = document.createElement('span');
+    nombreSpan.className = 'sheet-tab-nombre';
+    nombreSpan.textContent = hoja.nombre;
+    nombreSpan.title = 'Doble clic para renombrar';
+
+    const cerrarBtn = document.createElement('button');
+    cerrarBtn.className = 'sheet-tab-close';
+    cerrarBtn.type = 'button';
+    cerrarBtn.textContent = '✕';
+    cerrarBtn.title = 'Cerrar hoja';
+
+    tab.appendChild(nombreSpan);
+    tab.appendChild(cerrarBtn);
+
+    tab.addEventListener('click', (e) => {
+      if(e.target === cerrarBtn || nombreSpan.isContentEditable) return;
+      cambiarHoja(hoja.id);
+    });
+
+    cerrarBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      cerrarHoja(hoja.id);
+    });
+
+    nombreSpan.addEventListener('dblclick', (e) => {
+      e.stopPropagation();
+      nombreSpan.contentEditable = 'true';
+      nombreSpan.focus();
+      document.execCommand('selectAll', false, null);
+    });
+
+    nombreSpan.addEventListener('mousedown', (e) => {
+      if(nombreSpan.isContentEditable) e.stopPropagation();
+    });
+
+    nombreSpan.addEventListener('blur', () => {
+      nombreSpan.contentEditable = 'false';
+      renombrarHoja(hoja.id, nombreSpan.textContent);
+    });
+
+    nombreSpan.addEventListener('keydown', (e) => {
+      if(e.key === 'Enter'){ e.preventDefault(); nombreSpan.blur(); }
+      else if(e.key === 'Escape'){ e.preventDefault(); nombreSpan.textContent = hoja.nombre; nombreSpan.blur(); }
+      e.stopPropagation();
+    });
+
+    lista.appendChild(tab);
+  });
+}
+
+document.getElementById('addSheetBtn').addEventListener('click', crearHoja);
 
 document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey) {
@@ -742,16 +1013,10 @@ const almacen = {
 async function guardarTodo(){
   registrarPasoHistorial();
 
-  const datos = {
-    filas: estado.filas,
-    columnas: estado.columnas,
-    celdas: estado.celdas,
-    anchosCol: estado.anchosCol,
-    altosFila: estado.altosFila,
-    postits: estado.postits,
-    gridLineColor: estado.gridLineColor,
-    contadorPostit: estado.contadorPostit
-  };
+  // Sincroniza la hoja activa en vivo con su snapshot antes de persistir.
+  datosHojas[libro.activaId] = snapshotEstadoActual();
+
+  const datos = { libro, datosHojas };
 
   const serializado = JSON.stringify(datos);
   await almacen.guardar(CLAVE_GUARDADO, serializado);
@@ -784,36 +1049,54 @@ async function cargarTodo(){
     }
   }
 
+  let necesitaMigrarANube = false;
+
   if(guardado){
     try{
       const datos = JSON.parse(guardado);
 
-      estado.filas = datos.filas || GRID_ROWS_INICIALES;
-      estado.columnas = datos.columnas || GRID_COLS_INICIALES;
-      estado.celdas = datos.celdas || {};
-      estado.anchosCol = datos.anchosCol || {};
-      estado.altosFila = datos.altosFila || {};
-      estado.postits = datos.postits || [];
-      estado.contadorPostit = datos.contadorPostit || 0;
-      estado.gridLineColor = datos.gridLineColor || '#C8AFBE';
+      if(datos.libro && datos.datosHojas){
+        // Formato nuevo: libro con múltiples hojas.
+        libro = datos.libro;
+        datosHojas = datos.datosHojas;
+      } else {
+        // Formato anterior de una sola hoja: se migra a "Hoja 1".
+        libro = { hojas: [{ id: 'hoja-1', nombre: 'Hoja 1' }], activaId: 'hoja-1' };
+        datosHojas = {
+          'hoja-1': {
+            filas: datos.filas || GRID_ROWS_INICIALES,
+            columnas: datos.columnas || GRID_COLS_INICIALES,
+            celdas: datos.celdas || {},
+            anchosCol: datos.anchosCol || {},
+            altosFila: datos.altosFila || {},
+            postits: datos.postits || [],
+            gridLineColor: datos.gridLineColor || '#C8AFBE',
+            contadorPostit: datos.contadorPostit || 0
+          }
+        };
+        necesitaMigrarANube = true;
+      }
 
-      // Migración suave de estructuras anteriores.
-      Object.entries(estado.celdas).forEach(([clave, c]) => {
-        if(!c || typeof c !== 'object') return;
+      // Asegurar que la hoja activa exista realmente.
+      if(!libro.hojas || libro.hojas.length === 0){
+        libro = { hojas: [{ id: 'hoja-1', nombre: 'Hoja 1' }], activaId: 'hoja-1' };
+      }
+      if(!datosHojas[libro.activaId]){
+        libro.activaId = libro.hojas[0].id;
+      }
 
-        if(c.html === undefined){
-          c.html = c.texto || '';
-        }
+      aplicarSnapshotAEstado(datosHojas[libro.activaId]);
 
-        if(c.estilo === undefined){
-          c.estilo = c.color ? ('background: ' + c.color + ';') : '';
-        }
-      });
-
-      estado.postits.forEach(p => {
-        if(p && p.html === undefined){
-          p.html = p.texto || '';
-        }
+      // Migración suave de estructuras anteriores en TODAS las hojas.
+      Object.values(datosHojas).forEach(hojaData => {
+        Object.entries(hojaData.celdas || {}).forEach(([clave, c]) => {
+          if(!c || typeof c !== 'object') return;
+          if(c.html === undefined){ c.html = c.texto || ''; }
+          if(c.estilo === undefined){ c.estilo = c.color ? ('background: ' + c.color + ';') : ''; }
+        });
+        (hojaData.postits || []).forEach(p => {
+          if(p && p.html === undefined){ p.html = p.texto || ''; }
+        });
       });
 
       document.documentElement.style.setProperty(
@@ -824,26 +1107,22 @@ async function cargarTodo(){
       const gridLineInput = document.getElementById('gridLineColor');
       if(gridLineInput) gridLineInput.value = estado.gridLineColor;
 
-      // Si acabamos de recuperar información local, la migramos a Firebase.
-      if(origenLocal && documentoNube){
-        const datosMigrados = {
-          filas: estado.filas,
-          columnas: estado.columnas,
-          celdas: estado.celdas,
-          anchosCol: estado.anchosCol,
-          altosFila: estado.altosFila,
-          postits: estado.postits,
-          gridLineColor: estado.gridLineColor,
-          contadorPostit: estado.contadorPostit
-        };
-
-        await almacen.guardar(CLAVE_GUARDADO, JSON.stringify(datosMigrados));
+      // Si acabamos de recuperar información local, o si veníamos del formato
+      // viejo, migramos el libro completo a Firebase.
+      if((origenLocal || necesitaMigrarANube) && documentoNube){
+        await almacen.guardar(CLAVE_GUARDADO, JSON.stringify({ libro, datosHojas }));
       }
 
     }catch(error){
       console.error('El guardado previo estaba corrupto; se usará el estado inicial.', error);
+      libro = { hojas: [{ id: 'hoja-1', nombre: 'Hoja 1' }], activaId: 'hoja-1' };
+      datosHojas = { 'hoja-1': snapshotEstadoActual() };
     }
+  } else {
+    datosHojas = { [libro.activaId]: snapshotEstadoActual() };
   }
+
+  renderizarPestanas();
 
   // Registrar el estado inicial para Undo/Redo después de cargar los datos.
   flagOmitirHistorial = false;
